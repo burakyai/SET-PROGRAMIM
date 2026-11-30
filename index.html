@@ -1000,6 +1000,7 @@ const Store = {
           const v=d.data(); if(!v) return;
           if(d.id==="settings"){ if(typeof v.character==="string") S.character=v.character; }
           else if(d.id==="notes"){ if(v.map && typeof v.map==="object") Notes.map=v.map; if(v.tags && typeof v.tags==="object") Tags.map=v.tags; }
+          else if(d.id==="archive"){ if(v.map && typeof v.map==="object"){ Arch.map=v.map; try{ localStorage.setItem("setprog.arch",JSON.stringify(v.map)); }catch(e){} } }
           else if(d.id.startsWith("d-")) days[d.id.slice(2)] = v;
         });
         S.days=days; render();
@@ -1037,6 +1038,7 @@ const Store = {
     else this.localSave();
   },
   async delDay(date){
+    Arch.keep(date,S.days[date]);
     delete S.days[date]; render();
     if(this.mode==="db") await this.db.collection("data/users/"+this.uid).doc("d-"+date).delete();
     else this.localSave();
@@ -1192,6 +1194,20 @@ function carryOf(k,s){ const ds=carryDates(s); const next=ds.find(d=>d>k)||null;
 function uniqueScenes(keys){ const map=new Map();
   keys.forEach(k=>{ const day=S.days[k]; (day&&day.scenes||[]).forEach((x,i)=>{ const id=sid(x)||(k+"#"+i); const o=map.get(id)||{days:[]}; o.s=x; o.k=k; o.days.push(k); map.set(id,o); }); });
   return [...map.values()].map(o=>({s:o.s,k:o.k,days:o.days,done:isDone(S.days[o.k],o.s)})); }
+// keeps the character's scenes of deleted days so the season summary survives deleting a program
+const Arch={ map:(()=>{ try{ return JSON.parse(localStorage.getItem("setprog.arch")||"{}")||{}; }catch(e){ return {}; } })(),
+  save(){ try{ localStorage.setItem("setprog.arch",JSON.stringify(this.map)); }catch(e){}
+    try{ if(Store.mode==="db") Promise.resolve(Store.db.collection("data/users/"+Store.uid).doc("archive").set({map:this.map})).catch(()=>{}); }catch(e){} },
+  keep(date,day){ if(!day || day.sourceName==="Örnek program" || !(day.scenes||[]).length) return;
+    day.scenes.forEach((x,i)=>{ const id=sid(x)||(date+"#"+i); const o=this.map[id]||{days:[]};
+      const latest=!o.days.length || date>=o.days[o.days.length-1];
+      o.e=epRaw(x); o.pg=pagesNum(x.pages); o.ch=(x.characters||[]).slice(0,30); o.who=S.character||""; if(latest) o.done=isDone(day,x);
+      if(!o.days.includes(date)){ o.days.push(date); o.days.sort(); } this.map[id]=o; });
+    this.save(); },
+  clear(){ this.map={}; this.save(); },
+  // archived scenes of the current character that are not on a loaded day
+  extra(liveIds){ const me=upTR(S.character||""); return Object.entries(this.map).filter(([id,o])=>{
+      if(liveIds.has(id) || upTR(o.who||"")!==me) return false; const m=id.match(/^(\d{4}-\d{2}-\d{2})#\d+$/); return !(m && S.days[m[1]]); }).map(([id,o])=>({id,...o})); } };
 function pagesNum(p){ const m=String(p||"").replace(",",".").match(/\d+(\.\d+)?/); return m?parseFloat(m[0]):0; }
 function epRaw(s){ return String(s.blm || (String(s.extra||"").match(/Bölüm:\s*([^\n·]+)/)||[])[1] || "").trim(); }
 function episodeOf(s){ return epRaw(s); }
@@ -1644,19 +1660,26 @@ function showPartner(name){
 }
 function showStats(){
   const eps={}; const partners={}; let scenes=0, pages=0, done=0, leftPages=0, moved=0; const names=myNames();
-  const keys=Object.keys(S.days).sort(); const days=keys.filter(k=>(S.days[k].scenes||[]).length).length;
-  uniqueScenes(keys).forEach(u=>{ const sc=u.s; scenes++; const pg=pagesNum(sc.pages); pages+=pg; if(u.done) done++; else leftPages+=pg; if(u.days.length>1) moved++;
-    const e=epRaw(sc)||"?"; const o=eps[e]||(eps[e]={scenes:0,pages:0,done:0,days:new Set()}); o.scenes++; o.pages+=pg; if(u.done) o.done++; u.days.forEach(d=>o.days.add(d));
-    (sc.characters||[]).forEach(c=>{ if(names.length && window.SetParser.castMatches(c,names)) return; const n=upTR(c).replace(/\s*\?$/,""); if(n) partners[n]=(partners[n]||0)+1; }); });
+  const keys=Object.keys(S.days).sort(); const dayset=new Set(keys.filter(k=>(S.days[k].scenes||[]).length));
+  const live=uniqueScenes(keys).map(u=>({id:sid(u.s)||"", e:epRaw(u.s), pg:pagesNum(u.s.pages), done:u.done, ch:u.s.characters||[], days:u.days}));
+  const liveIds=new Set(live.map(u=>u.id).filter(Boolean)); const old=Arch.extra(liveIds);
+  // a scene that is loaded again keeps the days it was listed on before
+  live.forEach(u=>{ const o=u.id && Arch.map[u.id]; if(o && upTR(o.who||"")===upTR(S.character||"")) u.days=[...new Set([...o.days,...u.days])]; });
+  live.concat(old).forEach(u=>{ scenes++; const pg=u.pg||0; pages+=pg; if(u.done) done++; else leftPages+=pg; if(u.days.length>1) moved++; u.days.forEach(d=>dayset.add(d));
+    const e=u.e||"?"; const o=eps[e]||(eps[e]={scenes:0,pages:0,done:0,days:new Set()}); o.scenes++; o.pages+=pg; if(u.done) o.done++; u.days.forEach(d=>o.days.add(d));
+    (u.ch||[]).forEach(c=>{ if(names.length && window.SetParser.castMatches(c,names)) return; const n=upTR(c).replace(/\s*\?$/,""); if(n) partners[n]=(partners[n]||0)+1; }); });
+  const days=dayset.size;
   const f=n=>String(Math.round(n*100)/100).replace(".",",");
   const epKeys=Object.keys(eps).sort((a,b)=>(parseInt(b)||0)-(parseInt(a)||0));
   const top=Object.entries(partners).sort((a,b)=>b[1]-a[1]).slice(0,6);
-  $("#dayBody").innerHTML=`<h2>Sezon özeti</h2><p class="hint">Yüklü programlara göre${S.character?" · "+esc(S.character):""}</p>
+  $("#dayBody").innerHTML=`<h2>Sezon özeti</h2><p class="hint">${old.length?"Yüklü ve silinmiş programlara göre":"Yüklü programlara göre"}${S.character?" · "+esc(S.character):""}</p>
     <div class="stats"><div><b>${days}</b><span>set günü</span></div><div><b>${scenes}</b><span>sahne</span></div><div><b>${f(pages)}</b><span>sayfa</span></div><div><b>${done}</b><span>çekildi</span></div></div>
     ${scenes?`<p class="st-left">Kalan: <b>${scenes-done}</b> sahne${leftPages?` · ${f(leftPages)} sayfa`:""}${moved?` · ${moved} sahne birden fazla güne yazıldı, bir kez sayıldı`:""}</p>`:""}
     ${epKeys.length?`<h3 class="st-h">Bölümlere göre</h3><div class="st-t">${epKeys.map(e=>`<div class="st-r"><span>${esc(/^\d+$/.test(e)?e+". bölüm":e==="?"?"Bölümü yok":"Bölüm "+e)}</span><span>${eps[e].scenes} sahne</span><span>${f(eps[e].pages)} sf</span><span>${eps[e].days.size} gün</span></div>`).join("")}</div>`:""}
     ${top.length?`<h3 class="st-h">En çok birlikte oynadıkların</h3><div class="chars">${top.map(([n,c])=>`<button data-partner="${esc(n)}">${esc(n)} · ${c}</button>`).join("")}</div>`:""}
-    ${scenes?"":`<p class="hint">Henüz sahnen yok. Program yükleyince burası dolar.</p>`}`;
+    ${scenes?"":`<p class="hint">Henüz sahnen yok. Program yükleyince burası dolar.</p>`}
+    ${Object.keys(Arch.map).length?`<p class="st-left">Sildiğin programlardaki sahnelerin özet için saklanır.</p><button class="btn ghost" id="archClear">Silinen programların geçmişini sıfırla</button>`:""}`;
+  const ac=$("#archClear"); if(ac) ac.onclick=()=>{ if(ac.dataset.sure){ Arch.clear(); toast("Geçmiş sıfırlandı"); showStats(); } else { ac.dataset.sure="1"; ac.textContent="Emin misin? Sıfırlamak için tekrar dokun"; } };
   $("#dayBody").querySelectorAll("[data-partner]").forEach(b=>b.onclick=()=>showPartner(b.dataset.partner));
   openSheet($("#daySheet"));
 }
@@ -2180,7 +2203,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.11.30-2";
+const APP_VERSION="2026.11.30-3";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{

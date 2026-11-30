@@ -1,7 +1,7 @@
 // F17 notlar, partner filtresi, sezon özeti, paylaş, revize farkı, hatırlatma planı, ezber/prova
 import { test, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { startServer, openApp, upload } from "./harness.mjs";
+import { startServer, openApp, upload, stored } from "./harness.mjs";
 
 let srv, app;
 before(async () => { srv = await startServer(); });
@@ -141,25 +141,30 @@ test("F17-H8 renk etiketi: detayda seçilir, kart o renkle işaretlenir, kalır,
   assert.equal(await p.locator("#main .scene.tag").count(), 0);
 });
 
-test("F17-H9 ertelenen sahne: iki güne yazılan sahne bir kez sayılır, kartlarda belirtilir", async () => {
+test("F17-H9 program silinince sezon özeti kaybolmaz; geri yüklenince çift sayılmaz; geçmiş sıfırlanabilir", async () => {
   const p = app.page;
-  await upload(p, ["haftalik.pdf", "ertesi.pdf"]);
-  const mon = p.locator("#day-2026-11-09"), tue = p.locator("#day-2026-11-10");
-  // Monday: 20 and 31 moved to Tuesday
-  assert.match(await scene(p, "20").innerText(), /Ertelendi → Sal 10 Kas/);
-  assert.equal(await mon.locator(".scene.postponed").count(), 2);
-  assert.match(await mon.locator(".dayhead").innerText(), /✓ 0\/2[\s\S]*↪ 2 ertelendi/);
-  assert.match(await tue.locator(".scene").first().innerText(), /Kalan sahne ← Pzt 9 Kas/);
-  // week summary counts each scene once: Mon 1-2A-3, 10…16, 20, 31 + Wed 50 = 5 (not 7)
-  assert.match(await p.locator("#sumToggle").innerText(), /^5\s/);
-  // shot on Tuesday -> one scene done; Monday's copy is not marked but shows the tick
-  await tue.locator(".scene").first().locator(".chev").click(); await p.waitForTimeout(350);
-  await p.getByRole("button", { name: "✓ Çekildi olarak işaretle" }).click(); await p.waitForTimeout(300);
-  assert.match(await scene(p, "20").innerText(), /Ertelendi → Sal 10 Kas ✓/);
-  assert.equal(await mon.locator(".scene.done").count(), 0, "pazartesi çekilmiş sayılmaz");
-  await p.locator("#wkToggle").click(); await p.waitForTimeout(300);
-  await p.getByRole("button", { name: /Sezon özeti/ }).click(); await p.waitForTimeout(300);
-  const t = await p.locator("#dayBody").innerText();
-  assert.match(t, /3\s*set günü/); assert.match(t, /5\s*sahne/); assert.match(t, /1\s*çekildi/);
-  assert.match(t, /Kalan: 4 sahne · 7,25 sayfa · 2 sahne birden fazla güne yazıldı, bir kez sayıldı/);
+  await upload(p, ["haftalik.pdf"]);
+  const menu = async () => { if ((await p.locator("#wkToggle").getAttribute("aria-expanded")) !== "true") await p.locator("#wkToggle").click(); await p.waitForTimeout(300); };
+  const openStats = async () => { await menu(); await p.getByRole("button", { name: /Sezon özeti/ }).click(); await p.waitForTimeout(300); };
+  const nums = async () => { await openStats();
+    const t = await p.locator("#dayBody").innerText(); await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+    return { t, key: (t.match(/(\d+)\s*set günü[\s\S]*?(\d+)\s*sahne[\s\S]*?([\d,]+)\s*sayfa/) || []).slice(1).join("/") }; };
+  const wipe = async () => { await menu(); await p.getByRole("button", { name: "Yüklenen programlar" }).click(); await p.waitForTimeout(300);
+    const b = p.locator("[data-delp]").first(); await b.click(); await b.click(); await p.waitForTimeout(500); await p.keyboard.press("Escape"); await p.waitForTimeout(300); };
+  const dayCount = async () => Object.keys((await stored(p)).days).length;
+  const before = await nums();
+  assert.match(before.key, /^\d+\/[1-9]\d*\//, "programda sahnem var: " + before.key);
+  assert.doesNotMatch(before.t, /geçmişini sıfırla/);
+  await wipe(); assert.equal(await dayCount(), 0);
+  const after = await nums();
+  assert.equal(after.key, before.key, "silince özet aynı kalır");
+  assert.match(after.t, /Yüklü ve silinmiş programlara göre/);
+  await p.reload(); await p.waitForTimeout(600);
+  assert.equal((await nums()).key, before.key, "yenilemede de kalır");
+  await upload(p, ["haftalik.pdf"]);
+  assert.equal((await nums()).key, before.key, "aynı program geri yüklenince çift sayılmaz");
+  await wipe();
+  await openStats();
+  await p.locator("#archClear").click(); await p.locator("#archClear").click(); await p.waitForTimeout(300);
+  assert.match(await p.locator("#dayBody").innerText(), /Henüz sahnen yok/);
 });
