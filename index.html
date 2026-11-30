@@ -2179,7 +2179,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.11.27-3";
+const APP_VERSION="2026.11.30-1";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{
@@ -2240,14 +2240,19 @@ const Sub={ products:null, busy:false, fresh:false,
   native(){ const c=window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.nativePromise); },
   call(m,o){ return window.Capacitor.nativePromise("NativePurchases",m,o||{}); },
   save(){ try{ localStorage.setItem("setprog.sub",JSON.stringify(this.c)); }catch(e){} },
-  entitled(){ if(!this.native()) return true; if(this.c.legacy) return true;
+  // TestFlight only: a hidden switch (7 taps on the "Abonelik" heading) for testers; it can never be on in an App Store install
+  testOn(){ return !!this.c.test && !!this.c.env && this.c.env!=="Production"; },
+  tap(){ const n=Date.now(); this.taps=(this.taps||[]).filter(t=>n-t<4000); this.taps.push(n); if(this.taps.length<7) return; this.taps=[];
+    if(!this.c.env || this.c.env==="Production") return; this.c.test=!this.c.test; this.save(); this.ui(); this.note();
+    toast(this.c.test?"Test modu açık: abonelik sorulmaz":"Test modu kapalı",3200); },
+  entitled(){ if(!this.native()) return true; if(this.c.legacy || this.testOn()) return true;
     if(!this.c.until) return false; const t=new Date(this.c.until).getTime();
     // if the store could not be reached, a subscription that just lapsed gets two days of grace
     return t + (this.fresh?0:1728e5) > Date.now(); },
   async refresh(){ if(!this.native()) return;
-    if(!this.c.legacy && !this.c.legacyChecked){
+    if(!this.c.legacy && (!this.c.legacyChecked || !this.c.env)){
       try{ const r=await this.call("getAppTransaction"); const at=r&&r.appTransaction;
-        if(at){ this.c.legacy = at.environment==="Production" && parseInt(at.originalAppVersion,10)<SUB_FIRST_BUILD && new Date(at.originalPurchaseDate).getTime()<new Date(PAID_UNTIL).getTime(); this.c.legacyChecked=true; } }catch(e){ console.warn("abonelik: uygulama kaydı okunamadı",e); } }
+        if(at){ this.c.env=at.environment||""; this.c.legacy = at.environment==="Production" && parseInt(at.originalAppVersion,10)<SUB_FIRST_BUILD && new Date(at.originalPurchaseDate).getTime()<new Date(PAID_UNTIL).getTime(); this.c.legacyChecked=true; } }catch(e){ console.warn("abonelik: uygulama kaydı okunamadı",e); } }
     try{ const r=await this.call("getPurchases",{onlyCurrentEntitlements:true});
       let until=null, pid=null;
       ((r&&r.purchases)||[]).forEach(p=>{ if(!SUB_IDS.includes(p.productIdentifier) || p.revocationDate || p.isActive===false || !p.expirationDate) return;
@@ -2313,12 +2318,14 @@ const Sub={ products:null, busy:false, fresh:false,
     if(this.entitled()){ if(openSheetEl===$("#subSheet")) closeSheet(); toast("Aboneliğin geri yüklendi"); } else toast("Aktif abonelik bulunamadı",3500); },
   ui(){ const box=$("#subBox"); if(!box) return; box.hidden=!this.native(); if(box.hidden) return;
     const st=$("#subState"); const act=this.c.until && new Date(this.c.until)>new Date();
-    st.textContent=this.c.legacy ? "Uygulamayı satın aldığın için tüm özellikler sende; abonelik gerekmez."
+    st.textContent=this.testOn() ? "Test modu açık (yalnızca TestFlight): abonelik sorulmaz."
+      : this.c.legacy ? "Uygulamayı satın aldığın için tüm özellikler sende; abonelik gerekmez."
       : act ? `${this.c.pid===SUB_IDS[0]?"Haftalık":"Aylık"} abonelik etkin · ${new Date(this.c.until).toLocaleDateString("tr-TR",{day:"numeric",month:"long"})} tarihinde yenilenir ya da biter.`
       : "Abonelik yok. İlk programın ve ilk senaryon ücretsiz; sonrakiler için abone olabilirsin.";
     $("#subOpen").hidden=!!this.c.legacy||act; $("#subManage").hidden=!act; $("#subRestore").hidden=!!this.c.legacy; }
 };
 $("#subOpen").onclick=()=>Sub.show();
+$("#subBox label").onclick=()=>Sub.tap();
 $("#subManage").onclick=()=>Sub.call("manageSubscriptions").catch(()=>toast("Açılamadı. iPhone Ayarlar › Apple Kimliği › Abonelikler'e bak."));
 $("#subRestore").onclick=()=>Sub.restore();
 $("#btnSettings").addEventListener("click",()=>Sub.ui());

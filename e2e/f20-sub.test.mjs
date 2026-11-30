@@ -168,3 +168,28 @@ test("F20-E4 web sürümünde abonelik yok: istediğin kadar yüklenir, ayarlard
   await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
   assert.equal(await p.locator("#subBox").isHidden(), true);
 });
+
+test("F20-T1 TestFlight'ta 'Abonelik' başlığına 7 kez dokununca test modu açılır ve abonelik sorulmaz", async () => {
+  const p = app.page;
+  await native(p);
+  await upload(p, ["haftalik.pdf"]);
+  await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
+  for (let i = 0; i < 7; i++) await p.locator("#subBox label").click();
+  assert.match(await p.locator("#subState").innerText(), /Test modu açık/);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await upload(p, ["ertesi.pdf"]);
+  assert.equal(await paywallOpen(p), false);
+  assert.ok((await stored(p)).days["2026-11-10"].scenes.length > 0, "ikinci program kaydedildi");
+});
+
+test("F20-T2 App Store sürümünde 7 dokunuş hiçbir şey açmaz", async () => {
+  const p = app.page;
+  await native(p, { env: "Production", orig: "134", bought: "2026-12-05T00:00:00Z" });
+  await upload(p, ["haftalik.pdf"]);
+  await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
+  for (let i = 0; i < 9; i++) await p.locator("#subBox label").click();
+  assert.match(await p.locator("#subState").innerText(), /Abonelik yok/);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await upload(p, ["ertesi.pdf"], { wait: false }); await p.waitForTimeout(1500);
+  assert.equal(await paywallOpen(p), true);
+});
