@@ -169,27 +169,39 @@ test("F20-E4 web sürümünde abonelik yok: istediğin kadar yüklenir, ayarlard
   assert.equal(await p.locator("#subBox").isHidden(), true);
 });
 
-test("F20-T1 TestFlight'ta 'Abonelik' başlığına 7 kez dokununca test modu açılır ve abonelik sorulmaz", async () => {
+const CODE = process.env.SETPRO_CODE || "";
+test("F20-T1 TestFlight'ta Ayarlar › Kod kullan: doğru kod aboneliği atlar, yanlış kod App Store kod ekranına gider", { skip: !CODE && "SETPRO_CODE verilmedi" }, async () => {
   const p = app.page;
   await native(p);
   await upload(p, ["haftalik.pdf"]);
   await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
-  for (let i = 0; i < 7; i++) await p.locator("#subBox label").click();
-  assert.match(await p.locator("#subState").innerText(), /Test modu açık/);
+  assert.equal(await p.locator("#codeRow").isVisible(), false);
+  await p.getByRole("button", { name: "Kod kullan" }).click(); await p.waitForTimeout(300);
+  await p.getByLabel("Kod", { exact: true }).fill("YANLIS-KOD"); await p.getByRole("button", { name: "Uygula" }).click(); await p.waitForTimeout(400);
+  assert.ok((await p.evaluate(() => window.__calls)).includes("NativePurchases.presentOfferCodeRedeemSheet"), "yanlış kod Apple ekranına gider");
+  assert.match(await p.locator("#subState").innerText(), /Abonelik yok/);
+  await p.getByLabel("Kod", { exact: true }).fill(" " + CODE.toLowerCase() + " "); await p.getByRole("button", { name: "Uygula" }).click(); await p.waitForTimeout(400);
+  assert.match(await p.locator("#subState").innerText(), /Kodun etkin/);
   await p.keyboard.press("Escape"); await p.waitForTimeout(300);
   await upload(p, ["ertesi.pdf"]);
   assert.equal(await paywallOpen(p), false);
   assert.ok((await stored(p)).days["2026-11-10"].scenes.length > 0, "ikinci program kaydedildi");
+  await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
+  await p.getByRole("button", { name: "Kodu kaldır" }).click(); await p.waitForTimeout(300);
+  assert.match(await p.locator("#subState").innerText(), /Abonelik yok/);
 });
 
-test("F20-T2 App Store sürümünde 7 dokunuş hiçbir şey açmaz", async () => {
+test("F20-T2 App Store sürümünde Kod kullan doğrudan Apple'ın kod ekranını açar; uygulama içi kod alanı çıkmaz", async () => {
   const p = app.page;
   await native(p, { env: "Production", orig: "134", bought: "2026-12-05T00:00:00Z" });
   await upload(p, ["haftalik.pdf"]);
   await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
-  for (let i = 0; i < 9; i++) await p.locator("#subBox label").click();
+  await p.getByRole("button", { name: "Kod kullan" }).click(); await p.waitForTimeout(400);
+  assert.equal(await p.locator("#codeRow").isVisible(), false);
+  assert.ok((await p.evaluate(() => window.__calls)).includes("NativePurchases.presentOfferCodeRedeemSheet"));
   assert.match(await p.locator("#subState").innerText(), /Abonelik yok/);
   await p.keyboard.press("Escape"); await p.waitForTimeout(300);
   await upload(p, ["ertesi.pdf"], { wait: false }); await p.waitForTimeout(1500);
   assert.equal(await paywallOpen(p), true);
+  assert.equal(await p.getByRole("button", { name: "Kodum var" }).count(), 1);
 });
