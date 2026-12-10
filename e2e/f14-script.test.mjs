@@ -123,3 +123,44 @@ test("F14-H9 elle seçim: senaryo bulunamazsa yüklü senaryolardan seçilir ve 
   assert.match(await p.locator("#sceneBody").innerText(), /5\. bölüm senaryosunu yüklersen/);
   assert.equal(await p.getByRole("button", { name: /Yüklü senaryolardan seç/ }).count(), 1);
 });
+
+// kapak sayfası eski bölümden kopyalanmış senaryo: dosya adındaki bölüm numarası geçerlidir
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const FIXD = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+function renamed(name, src = "senaryo-4.pdf") { const d = fs.mkdtempSync(path.join(os.tmpdir(), "setpro-")); const f = path.join(d, name); fs.copyFileSync(path.join(FIXD, src), f); return f; }
+const scriptKeys = (p) => p.evaluate(() => new Promise((res) => { const rq = indexedDB.open("setprog-scripts", 1); rq.onsuccess = () => { const g = rq.result.transaction("scripts").objectStore("scripts").getAll(); g.onsuccess = () => res(g.result.map((x) => x.episode + "|" + (x.aliases || []).join(","))); }; }));
+
+test("F14-K1 kapakta '4.BÖLÜM' yazan ama dosya adı 'Kaptan5bolum.pdf' olan senaryo 5. bölüm sayılır", async () => {
+  const p = app.page;
+  await upload(p, [renamed("Kaptan5bolum.pdf")]);
+  await p.waitForTimeout(600);
+  assert.deepEqual(await scriptKeys(p), ["5|"]);
+});
+
+test("F14-K2 yanlış numarayla kaydedilmiş senaryo açılışta dosya adındaki bölüme taşınır", async () => {
+  const p = app.page;
+  await upload(p, ["senaryo-4.pdf"]); await p.waitForTimeout(600);
+  await p.evaluate(() => new Promise((res) => { const rq = indexedDB.open("setprog-scripts", 1); rq.onsuccess = () => { const tx = rq.result.transaction("scripts", "readwrite"); const st = tx.objectStore("scripts"); const g = st.get("4"); g.onsuccess = () => { const x = g.result; st.delete("4"); x.episode = "1"; x.name = "KaptanDizi4bolum.pdf"; st.put(x); }; tx.oncomplete = res; }; }));
+  assert.deepEqual(await scriptKeys(p), ["1|"]);
+  await p.reload(); await p.waitForTimeout(1200);
+  assert.deepEqual(await scriptKeys(p), ["4|"]);
+});
+
+test("F14-K3 numarası tutmayan senaryo elle seçilince açılır ve diğer sahneler için de hatırlanır", async () => {
+  const p = app.page;
+  await upload(p, ["haftalik.pdf", renamed("Kaptan9bolum.pdf", "senaryo-5.pdf")]); await p.waitForTimeout(600);
+  assert.deepEqual(await scriptKeys(p), ["9|"]);
+  await openDetail(p, "1…3");
+  assert.equal(await p.getByRole("button", { name: /Senaryoyu oku/ }).count(), 0);
+  await p.getByRole("button", { name: /Yüklü senaryolardan seç/ }).click(); await p.waitForTimeout(300);
+  await p.getByRole("button", { name: /9\. bölüm/ }).click(); await p.waitForTimeout(500);
+  assert.match(await p.locator("#scriptBody").innerText(), /Tut şu halatı Rıza/, "seçilen senaryo açılır");
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  await openDetail(p, "1…3");
+  assert.equal(await p.getByRole("button", { name: /Senaryoyu oku · 9\. bölüm/ }).count(), 1, "seçim hatırlanır");
+  assert.deepEqual(await scriptKeys(p), ["9|5"]);
+});
