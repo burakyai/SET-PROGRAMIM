@@ -21,6 +21,10 @@ for k,v in [("NSCameraUsageDescription","Set programının fotoğrafını çekme
             ("NSPhotoLibraryUsageDescription","Set programının fotoğrafını seçmek için fotoğraflarına erişilir.")]:
     if k not in s:
         s=s.replace('<key>CFBundleDevelopmentRegion</key>',f'<key>{k}</key>\n\t<string>{v}</string>\n\t<key>CFBundleDevelopmentRegion</key>',1)
+# Live Activity (kilit ekranı / Dynamic Island)
+if 'NSSupportsLiveActivities' not in s:
+    s=s.replace('<key>CFBundleDevelopmentRegion</key>','<key>NSSupportsLiveActivities</key>\n\t<true/>\n\t<key>CFBundleDevelopmentRegion</key>',1)
+assert 'NSSupportsLiveActivities' in s
 assert 'ITSAppUsesNonExemptEncryption' in s, 'Info.plist güncellenemedi'
 assert 'NSCameraUsageDescription' in s
 open(p,'w').write(s)

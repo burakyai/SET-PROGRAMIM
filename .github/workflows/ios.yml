@@ -43,6 +43,8 @@ jobs:
           npm run build
           npx cap sync ios
           python3 ios-customize.py
+          ruby -e "require 'xcodeproj'" 2>/dev/null || sudo gem install xcodeproj --no-document
+          ruby ios-live.rb
 
       - name: Derleme kontrolü (simülatör, imzasız)
         if: env.HAS_KEYS != 'true' || github.event_name == 'push' || inputs.yukle == false
