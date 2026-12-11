@@ -589,6 +589,8 @@ textarea.ink-in{position:absolute;z-index:3;width:150px;min-height:30px;box-sizi
   <div id="liveBox" hidden>
     <label class="f">Canlı etkinlik</label>
     <label class="check"><input type="checkbox" id="liveOn"> "Şimdi bunu çekiyoruz" deyince kilit ekranında göster</label>
+    <button class="btn ghost" id="liveTest">Kartı dene</button>
+    <pre id="liveOut" hidden style="white-space:pre-wrap;word-break:break-word;font-size:12px;opacity:.75;margin:8px 0 0"></pre>
   </div>
 </div>
 
@@ -1151,7 +1153,16 @@ const Live={ last:null,
       nowNo:lit.map(x=>x.sceneNo).join(" + "), nowPlace:sets.join(" / "), nextNo:nx?String(nx.sceneNo):"", nextPlace:nx?(nx.set||""):"",
       done:list.filter(x=>isDone(day,x)).length, total:list.length, first:String(list[0].sceneNo), last:String(list[list.length-1].sceneNo) }; },
   sync(){ if(!this.native()) return; const st=this.on()?this.state():null; const sig=JSON.stringify(st); if(sig===this.last) return; this.last=sig;
-    try{ Promise.resolve(window.Capacitor.nativePromise("SetLive",st?"sync":"end",st||{})).then(r=>{ if(st && r && r.ok===false) console.warn("canlı etkinlik başlamadı:",r.reason||""); }).catch(()=>{}); }catch(e){} } };
+    try{ Promise.resolve(window.Capacitor.nativePromise("SetLive",st?"sync":"end",st||{})).then(r=>{ if(!st) return;
+        if(r && r.ok===false) toast(this.why(r.reason),6000); else if(r && r.started) toast("Kilit ekranı kartı başladı",2200); })
+      .catch(e=>{ if(st) toast("Canlı etkinlik köprüsü yanıt vermedi: "+this.err(e),7000); }); }catch(e){ if(st) toast("Canlı etkinlik çağrılamadı: "+this.err(e),7000); } },
+  err(e){ return String((e && (e.message||e.errorMessage||e.code)) || e || "bilinmiyor").slice(0,160); },
+  why(reason){ return reason==="disabled" ? "iPhone Ayarlar › Set Pro › Canlı Etkinlikler kapalı" : reason==="ios" ? "Canlı etkinlik için iOS 16.2 ya da üstü gerekir" : "Canlı etkinlik başlamadı: "+String(reason||"bilinmiyor").slice(0,160); },
+  // Settings › "Kartı dene": starts a sample card and reports exactly what the phone answered
+  async test(){ const out=[]; const call=async(m,o)=>{ try{ const r=await window.Capacitor.nativePromise("SetLive",m,o||{}); out.push(m+": "+JSON.stringify(r)); return r; }catch(e){ out.push(m+" HATA: "+this.err(e)); return null; } };
+    await call("available"); this.last=null;
+    await call("sync", this.state() || {title:"Deneme · "+(S.character||"Set Pro"),nowNo:"41",nowPlace:"Hastane Otopark",nextNo:"55-57",nextPlace:"",done:1,total:4,first:"41",last:"49"});
+    $("#liveOut").textContent=out.join("\n"); $("#liveOut").hidden=false; } };
 function renderNowBar(){
   const bar=$("#nowbar"); const list=nowScenes(); setTimeout(()=>Live.sync(),0);
   if(!list.length){ bar.hidden=true; bar.innerHTML="";
@@ -2255,7 +2266,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.12.11-2";
+const APP_VERSION="2026.12.11-3";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{
@@ -2627,6 +2638,7 @@ window.__remPlan=()=>Rem.plan().map(x=>({id:x.id,title:x.title,body:x.body,when:
   sel.addEventListener("change",()=>{ const [h,m]=sel.value.split(":").map(Number); Rem.cfg.h=h; Rem.cfg.m=m; Rem.save(); Rem._sig=null; Rem.sync(); });
   $("#btnSettings").addEventListener("click",()=>Rem.ui());
   $("#btnSettings").addEventListener("click",()=>{ $("#liveBox").hidden=!Live.native(); $("#liveOn").checked=Live.on(); });
+  $("#liveTest").addEventListener("click",()=>Live.test());
   $("#liveOn").addEventListener("change",e=>{ try{ localStorage.setItem("setprog.live",e.target.checked?"1":"0"); }catch(_){} Live.sync();
     if(e.target.checked) Promise.resolve(window.Capacitor.nativePromise("SetLive","available",{})).then(r=>{ if(r && r.ok===false) toast("iPhone Ayarlar › Set Pro › Canlı Etkinlikler kapalı görünüyor",4500); }).catch(()=>{}); });
 })();
