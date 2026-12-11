@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -47,9 +48,10 @@ struct SetLiveWidget: Widget {
                                 .foregroundColor(.white)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            Text("\(context.state.done)/\(context.state.total) çekildi")
+                            Text("\(context.state.done)/\(context.state.total)")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(dim)
+                            ShotButton(lastStep: context.state.lastStep, compact: true)
                         }
                     }
                     .padding(.horizontal, 4)
@@ -100,7 +102,7 @@ struct LockScreenView: View {
                 Track(done: state.done, total: state.total)
                 End(value: state.last)
             }
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ŞİMDİ").font(.system(size: 10, weight: .heavy)).foregroundColor(accent)
                     Text(state.nowPlace.isEmpty ? "Sahne \(state.nowNo)" : "\(state.nowNo) · \(state.nowPlace)")
@@ -108,19 +110,41 @@ struct LockScreenView: View {
                         .foregroundColor(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                }
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("SIRADAKİ").font(.system(size: 10, weight: .heavy)).foregroundColor(dim)
-                    Text(state.nextNo.isEmpty ? "Son sahne" : state.nextNo)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
+                    Text(state.nextNo.isEmpty ? "Son sahne" : "Sıradaki: \(state.nextNo)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(dim)
                         .lineLimit(1)
                 }
+                Spacer(minLength: 8)
+                ShotButton(lastStep: state.lastStep, compact: false)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+    }
+}
+
+// "Çekildi": marks the current scene as shot and moves to the next one without opening the app (iOS 17+).
+private struct ShotButton: View {
+    let lastStep: Bool
+    let compact: Bool
+
+    var body: some View {
+        if #available(iOS 17.0, *) {
+            Button(intent: SetLiveNextIntent()) {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark")
+                    Text(lastStep ? "Bitti" : "Çekildi")
+                    if !lastStep { Image(systemName: "chevron.right") }
+                }
+                .font(.system(size: compact ? 13 : 15, weight: .heavy))
+                .foregroundColor(ink)
+                .padding(.horizontal, compact ? 12 : 16)
+                .padding(.vertical, compact ? 7 : 10)
+                .background(Capsule().fill(accent))
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 

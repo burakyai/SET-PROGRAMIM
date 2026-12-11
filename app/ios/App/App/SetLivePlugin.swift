@@ -11,8 +11,18 @@ public class SetLivePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sync", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "drain", returnType: CAPPluginReturnPromise)
     ]
+
+    // Presses of the card's button that the web app has not applied yet.
+    @objc func drain(_ call: CAPPluginCall) {
+        if #available(iOS 16.2, *) {
+            call.resolve(["n": SetLiveStore.drain()])
+        } else {
+            call.resolve(["n": 0])
+        }
+    }
 
     @objc func available(_ call: CAPPluginCall) {
         if #available(iOS 16.2, *) {
@@ -34,7 +44,10 @@ public class SetLivePlugin: CAPPlugin, CAPBridgedPlugin {
                 done: call.getInt("done") ?? 0,
                 total: call.getInt("total") ?? 0,
                 first: call.getString("first") ?? "",
-                last: call.getString("last") ?? "")
+                last: call.getString("last") ?? "",
+                lastStep: call.getBool("lastStep") ?? false)
+            let steps = (call.getArray("steps") ?? []).compactMap { $0 as? [String: Any] }
+            SetLiveStore.setQueue(steps)
             Task {
                 let content = ActivityContent(state: state, staleDate: nil)
                 for activity in Activity<SetLiveAttributes>.activities {
@@ -65,6 +78,7 @@ public class SetLivePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func end(_ call: CAPPluginCall) {
         if #available(iOS 16.2, *) {
             Task {
+                SetLiveStore.clear()
                 for activity in Activity<SetLiveAttributes>.activities {
                     await activity.end(nil, dismissalPolicy: .immediate)
                 }

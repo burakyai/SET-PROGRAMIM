@@ -1143,16 +1143,36 @@ function toggleNow(k,s){
 const Live={ last:null,
   native(){ try{ return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }catch(e){ return false; } },
   on(){ try{ return localStorage.getItem("setprog.live")!=="0"; }catch(e){ return true; } },
-  state(){ const lit=nowScenes(); if(!S.now || !lit.length) return null; const day=S.days[S.now.date]; if(!day) return null;
-    const order=dayOrder(day); const pos=x=>order.findIndex(o=>keyOf(o)===keyOf(x));
-    const list=(day.scenes||[]).length?day.scenes:order; if(!list.length) return null;
-    const isLit=x=>S.now.keys.includes(keyOf(x)); const from=Math.min(...lit.map(pos));
-    const nx=list.find(x=>pos(x)>from && !isLit(x) && !isDone(day,x)) || list.find(x=>!isLit(x) && !isDone(day,x)) || null;
+  // card content for the given lit scenes; `extra` holds scene keys to count as shot (used to look ahead)
+  state(keys,extra){ if(!S.now) return null; const day=S.days[S.now.date]; if(!day) return null; keys=keys||S.now.keys; extra=extra||new Set();
+    const order=dayOrder(day); const pos=x=>order.findIndex(o=>keyOf(o)===keyOf(x)); const lit=keys.map(k=>order.find(o=>keyOf(o)===k)).filter(Boolean); if(!lit.length) return null;
+    const dn=x=>extra.has(keyOf(x))||isDone(day,x);
+    const list=[...((day.scenes||[]).length?day.scenes:order)].sort((x,y)=>pos(x)-pos(y)); if(!list.length) return null;
+    const isLit=x=>keys.includes(keyOf(x)); const from=Math.min(...lit.map(pos));
+    const nx=list.find(x=>pos(x)>from && !isLit(x) && !dn(x)) || list.find(x=>!isLit(x) && !dn(x)) || null;
     const d=parseIso(S.now.date); const sets=[...new Set(lit.map(x=>x.set).filter(Boolean))];
     return { title:TR_DAYS[d.getDay()]+" "+d.getDate()+" "+TR_MON[d.getMonth()]+(S.character?" · "+S.character:""),
       nowNo:lit.map(x=>x.sceneNo).join(" + "), nowPlace:sets.join(" / "), nextNo:nx?String(nx.sceneNo):"", nextPlace:nx?(nx.set||""):"",
-      done:list.filter(x=>isDone(day,x)).length, total:list.length, first:String(list[0].sceneNo), last:String(list[list.length-1].sceneNo) }; },
-  sync(){ if(!this.native()) return; const st=this.on()?this.state():null; const sig=JSON.stringify(st); if(sig===this.last) return; this.last=sig;
+      done:list.filter(dn).length, total:list.length, first:String(list[0].sceneNo), last:String(list[list.length-1].sceneNo),
+      lastStep:!this.after(keys,extra) }; },
+  // the scene the app moves to after "Sıradaki ›" (same rule as nextAfterBlock), without touching any state
+  after(keys,extra){ const day=S.days[S.now.date]; const order=dayOrder(day); const idx=keys.map(k=>order.findIndex(o=>keyOf(o)===k)).filter(i=>i>=0); if(!idx.length) return null;
+    const last=Math.max(...idx); const team=order[last].team||"";
+    const nx=order.slice(last+1).find(x=>(x.team||"")===team && !(extra.has(keyOf(x))||isDone(day,x)) && !keys.includes(keyOf(x))); return nx?keyOf(nx):null; },
+  // what the card shows after each press of its "Çekildi" button; the phone plays these back while the app is closed
+  steps(){ const out=[]; let keys=S.now.keys.slice(), extra=new Set();
+    for(let i=0;i<40;i++){ const nk=this.after(keys,extra); keys.forEach(k=>extra.add(k)); if(!nk){ out.push({end:true}); break; }
+      keys=[nk]; const st=this.state(keys,extra); if(!st){ out.push({end:true}); break; } out.push(st); }
+    return out; },
+  // presses made on the lock screen while the app was away: apply them here too
+  async drain(){ if(!this.native() || this.busy || !nowScenes().length) return; this.busy=true;
+    try{ const r=await window.Capacitor.nativePromise("SetLive","drain",{}); const n=Math.min(40,(r&&r.n)|0);
+      for(let i=0;i<n && nowScenes().length;i++) await finishNow(true); }
+    catch(e){} finally{ this.busy=false; } this.sync(); },
+  sync(){ if(!this.native() || this.busy) return; if(S.now && !S.days[S.now.date]) return; // day not loaded yet
+    if(!this.drained){ this.drained=true; this.drain(); if(this.busy) return; }
+    const st=this.on()?this.state():null; if(st) st.steps=this.steps();
+    const sig=JSON.stringify(st); if(sig===this.last) return; this.last=sig;
     try{ Promise.resolve(window.Capacitor.nativePromise("SetLive",st?"sync":"end",st||{})).then(r=>{ if(!st) return;
         if(r && r.ok===false) toast(this.why(r.reason),6000); else if(r && r.started) toast("Kilit ekranı kartı başladı",2200); })
       .catch(e=>{ if(st) toast("Canlı etkinlik köprüsü yanıt vermedi: "+this.err(e),7000); }); }catch(e){ if(st) toast("Canlı etkinlik çağrılamadı: "+this.err(e),7000); } },
@@ -1161,7 +1181,9 @@ const Live={ last:null,
   // Settings › "Kartı dene": starts a sample card and reports exactly what the phone answered
   async test(){ const out=[]; const call=async(m,o)=>{ try{ const r=await window.Capacitor.nativePromise("SetLive",m,o||{}); out.push(m+": "+JSON.stringify(r)); return r; }catch(e){ out.push(m+" HATA: "+this.err(e)); return null; } };
     await call("available"); this.last=null;
-    await call("sync", this.state() || {title:"Deneme · "+(S.character||"Set Pro"),nowNo:"41",nowPlace:"Hastane Otopark",nextNo:"55-57",nextPlace:"",done:1,total:4,first:"41",last:"49"});
+    const real=this.state(); if(real) real.steps=this.steps();
+    await call("sync", real || {title:"Deneme · "+(S.character||"Set Pro"),nowNo:"41",nowPlace:"Hastane Otopark",nextNo:"55-57",nextPlace:"",done:1,total:4,first:"41",last:"49",lastStep:false,
+      steps:[{title:"",nowNo:"55-57",nowPlace:"Hastane Otopark",nextNo:"49",nextPlace:"",done:2,total:4,first:"41",last:"49",lastStep:false},{title:"",nowNo:"49",nowPlace:"Hastane Timur Oda",nextNo:"",nextPlace:"",done:3,total:4,first:"41",last:"49",lastStep:true},{end:true}]});
     $("#liveOut").textContent=out.join("\n"); $("#liveOut").hidden=false; } };
 function renderNowBar(){
   const bar=$("#nowbar"); const list=nowScenes(); setTimeout(()=>Live.sync(),0);
@@ -2266,7 +2288,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.12.11-3";
+const APP_VERSION="2026.12.11-4";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{
@@ -2639,6 +2661,7 @@ window.__remPlan=()=>Rem.plan().map(x=>({id:x.id,title:x.title,body:x.body,when:
   $("#btnSettings").addEventListener("click",()=>Rem.ui());
   $("#btnSettings").addEventListener("click",()=>{ $("#liveBox").hidden=!Live.native(); $("#liveOn").checked=Live.on(); });
   $("#liveTest").addEventListener("click",()=>Live.test());
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") Live.drain(); });
   $("#liveOn").addEventListener("change",e=>{ try{ localStorage.setItem("setprog.live",e.target.checked?"1":"0"); }catch(_){} Live.sync();
     if(e.target.checked) Promise.resolve(window.Capacitor.nativePromise("SetLive","available",{})).then(r=>{ if(r && r.ok===false) toast("iPhone Ayarlar › Set Pro › Canlı Etkinlikler kapalı görünüyor",4500); }).catch(()=>{}); });
 })();

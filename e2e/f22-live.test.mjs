@@ -13,7 +13,10 @@ async function native(p) {
   await p.addInitScript(() => {
     window.__live = [];
     window.Capacitor = { isNativePlatform: () => true, nativePromise: async (plugin, method, o) => {
-      if (plugin === "SetLive") { window.__live.push({ method, ...o }); return { ok: true }; }
+      if (plugin === "SetLive") {
+        if (method === "drain") { const n = window.__pending || 0; window.__pending = 0; return { n }; }
+        window.__live.push({ method, ...o }); return { ok: true, started: method === "sync" && !window.__live.some((x, i) => x.method === "sync" && i < window.__live.length - 1) };
+      }
       if (plugin === "LocalNotifications") return { notifications: [], display: "granted" };
       if (method === "getAppTransaction") return { appTransaction: { originalAppVersion: "1.0", environment: "Production", originalPurchaseDate: "2026-11-20T00:00:00Z" } };
       if (method === "getPurchases") return { purchases: [] };
@@ -76,4 +79,29 @@ test("F22-H3 web sürümünde canlı etkinlik ayarı görünmez", async () => {
   await upload(p, ["haftalik.pdf"]);
   await p.getByRole("button", { name: "Ayarlar" }).click(); await p.waitForTimeout(300);
   assert.equal(await p.locator("#liveBox").isVisible(), false);
+});
+
+test("F22-H4 kart, 'Çekildi' düğmesinin sonraki adımlarını önceden alır; kilit ekranında basılanlar uygulamaya da işlenir", async () => {
+  const p = app.page;
+  await native(p);
+  await upload(p, ["haftalik.pdf"]);
+  await scene(p, "1…3").locator(".chev").click(); await p.waitForTimeout(350);
+  await p.getByRole("button", { name: /Şimdi bunu çekiyoruz/ }).click(); await p.waitForTimeout(500);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+  let c = (await live(p)).filter((x) => x.method === "sync");
+  const first = c[c.length - 1];
+  assert.ok(Array.isArray(first.steps) && first.steps.length >= 2, "adımlar gönderildi");
+  assert.deepEqual(first.steps[first.steps.length - 1], { end: true }, "son adım günü bitirir");
+  assert.equal(first.steps[0].done, 1, "ilk basışta bir sahne çekilmiş sayılır");
+  assert.equal(first.steps[0].total, first.total);
+  assert.equal(first.lastStep, false);
+  assert.equal(first.steps[first.steps.length - 2].lastStep, true, "son sahnede düğme 'Bitti' olur");
+  // two presses happened on the lock screen while the app was in the background
+  await p.evaluate(() => { window.__pending = 2; document.dispatchEvent(new Event("visibilitychange")); });
+  await p.waitForTimeout(1200);
+  c = (await live(p)).filter((x) => x.method === "sync");
+  const now = c[c.length - 1];
+  assert.equal(now.done, first.steps[1].done, "çekilen sayısı kartla aynı");
+  assert.equal(now.nowNo, first.steps[1].nowNo, "uygulama kartla aynı sahnede");
+  assert.equal(await p.locator("#nowbar").isVisible(), true);
 });
