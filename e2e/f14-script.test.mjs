@@ -164,3 +164,49 @@ test("F14-K3 numarası tutmayan senaryo elle seçilince açılır ve diğer sahn
   assert.equal(await p.getByRole("button", { name: /Senaryoyu oku · 9\. bölüm/ }).count(), 1, "seçim hatırlanır");
   assert.deepEqual(await scriptKeys(p), ["9|5"]);
 });
+
+test("F14-B1 kapağında bölüm yazmayan senaryo: numara istenir, yazınca o bölüm olarak kaydedilir ve sahnede açılır", async () => {
+  const p = app.page;
+  await upload(p, ["karisik.pdf"]);
+  await p.locator("#fab").click(); await p.waitForTimeout(300);
+  await p.setInputFiles("#fileIn", path.join(FIXD, "senaryo-kapaksiz.pdf"));
+  await p.getByRole("button", { name: "Programı Oku" }).click(); await p.waitForTimeout(1500);
+  assert.match(await p.locator("#status").innerText(), /senaryo-kapaksiz\.pdf bir senaryo ama kaçıncı bölüm olduğu dosyada yazmıyor/);
+  assert.deepEqual(await scriptKeys(p), [], "numara olmadan kaydedilmez");
+  await p.locator("#epIn").fill("abc");
+  await p.getByRole("button", { name: "Programı Oku" }).click(); await p.waitForTimeout(600);
+  assert.match(await p.locator("#status").innerText(), /yalnızca bölüm numarası/);
+  await p.locator("#epIn").fill("5. bölüm");
+  await p.getByRole("button", { name: "Programı Oku" }).click(); await p.waitForTimeout(1800);
+  assert.deepEqual(await scriptKeys(p), ["5|"]);
+  assert.equal(await p.locator("#epIn").inputValue(), "", "alan temizlenir");
+  await openDetail(p, "4");
+  await p.getByRole("button", { name: /Senaryoyu oku · 5\. bölüm/ }).click(); await p.waitForTimeout(400);
+  assert.match(await p.locator("#scriptBody").innerText(), /Kapağı olmayan senaryodan bir replik/);
+});
+
+test("F14-B2 yazılan bölüm numarası kapaktakinin yerine geçer ve açılışta geri alınmaz", async () => {
+  const p = app.page;
+  await p.locator("#fab").click(); await p.waitForTimeout(300);
+  await p.locator("#charIn").fill("Kaptan");
+  await p.setInputFiles("#fileIn", path.join(FIXD, "senaryo-4.pdf"));
+  await p.locator("#epIn").fill("12");
+  await p.getByRole("button", { name: "Programı Oku" }).click(); await p.waitForTimeout(1800);
+  assert.deepEqual(await scriptKeys(p), ["12|"]);
+  await p.reload(); await p.waitForTimeout(1200);
+  assert.deepEqual(await scriptKeys(p), ["12|"]);
+});
+
+test("F14-B3 Yüklenen programlar'da senaryonun bölümü sonradan değiştirilir; dolu bir bölüme taşınmaz", async () => {
+  const p = app.page;
+  await upload(p, ["karisik.pdf", "senaryo-4.pdf", "senaryo-5.pdf"]); await p.waitForTimeout(600);
+  assert.deepEqual((await scriptKeys(p)).sort(), ["4|", "5|"]);
+  await p.locator("#wkToggle").click(); await p.waitForTimeout(300);
+  await p.getByRole("button", { name: "Yüklenen programlar" }).click(); await p.waitForTimeout(300);
+  await p.locator('[data-eds="4"]').click();
+  await p.getByLabel("Bölüm numarası").fill("5"); await p.locator("#manBody").getByRole("button", { name: "Kaydet" }).click(); await p.waitForTimeout(400);
+  assert.deepEqual((await scriptKeys(p)).sort(), ["4|", "5|"], "dolu bölüme taşınmaz");
+  await p.getByLabel("Bölüm numarası").fill("9"); await p.locator("#manBody").getByRole("button", { name: "Kaydet" }).click(); await p.waitForTimeout(500);
+  assert.deepEqual((await scriptKeys(p)).sort(), ["5|", "9|"]);
+  assert.match(await p.locator("#manBody").innerText(), /9\. bölüm/);
+});
