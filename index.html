@@ -200,6 +200,7 @@ input:focus{border-color:var(--accent-t)}
 .prog .pn{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prog .pd{font-size:12px;color:var(--mute);margin-top:3px}
 .prog button{color:var(--red);font-weight:700;font-size:13px;padding:8px 10px;border-radius:9px;border:1px solid var(--redline);flex:none}
+.prog button.edb{color:var(--ink);border-color:var(--line)}
 .welcome{margin-top:26px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
 .welcome h3{margin:0 0 8px;font-size:17px}
 .welcome ol{margin:0;padding-left:18px;color:var(--ink3);font-size:14px;line-height:1.7}
@@ -514,6 +515,8 @@ textarea.ink-in{position:absolute;z-index:3;width:150px;min-height:30px;box-sizi
   </label>
   <input type="file" id="fileIn" accept="application/pdf,image/*" multiple hidden>
   <div class="files" id="fileList"></div>
+  <label class="f" for="epIn">Senaryo yüklüyorsan kaçıncı bölüm? (kapağında yazıyorsa gerekmez)</label>
+  <input type="text" id="epIn" inputmode="numeric" placeholder="ör. 43" autocomplete="off" maxlength="12">
   <label class="f" for="fallbackDate">Tarih okunamazsa hangi gün? (genelde gerekmez)</label>
   <input type="date" id="fallbackDate">
   <label class="check"><input type="checkbox" id="replaceChk" checked> Aynı günün eski programını yenisiyle değiştir</label>
@@ -905,7 +908,7 @@ function detectEpisodeInfo(pages, fileName){
   // and the closing line ("-Kırküçüncü bölüm Finali-") are trusted over it when they disagree
   const other=fileEpisode(fileName) || wordEpisode(pages.length>2?pages[pages.length-1].items.map(i=>i.s).join(" "):"");
   if(ep && other && other!==ep) ep=other;
-  if(!ep && !fin){ m=String(fileName||"").match(/(\d{1,3})/); ep=m?String(+m[1]):""; }
+  if(!ep && !fin){ const nums=String(fileName||"").replace(/\.pdf$/i,"").match(/\d+/g)||[]; ep=(nums.length===1 && nums[0].length<=3)?String(+nums[0]):""; }
   if(!ep) return {episode:fin, aliases:[]};
   return {episode:ep, aliases:fin?[fin]:[]};
 }
@@ -1250,7 +1253,7 @@ const Scripts={
       tx.onsuccess=()=>{ (tx.result||[]).forEach(x=>this.map[x.episode]=x); res(); }; tx.onerror=()=>res(); });
     // scripts saved under a wrong title-page number move to the number in their file name
     for(const x of Object.values(this.map)){ let fe=""; try{ fe=window.ScriptParser.fileEpisode(x.name); }catch(_){}
-      if(fe && /^\d+$/.test(x.episode) && fe!==x.episode && !this.map[fe]){ await this.del(x.episode); x.episode=fe; x.aliases=(x.aliases||[]).filter(a=>a!==fe); await this.put(x); } } },
+      if(fe && !x.manual && /^\d+$/.test(x.episode) && fe!==x.episode && !this.map[fe]){ await this.del(x.episode); x.episode=fe; x.aliases=(x.aliases||[]).filter(a=>a!==fe); await this.put(x); } } },
   async put(x){ this.map[x.episode]=x; const db=this.db||await this.open(); if(!db) return;
     await new Promise(res=>{ const tx=db.transaction("scripts","readwrite"); tx.objectStore("scripts").put(x); tx.oncomplete=res; tx.onerror=res; }); },
   async del(ep){ delete this.map[ep]; const db=this.db||await this.open(); if(!db) return;
@@ -1342,6 +1345,15 @@ function scriptFor(s){
   if(best) return {ep:best.ep, sc:best.sc, found:best.found, alts:alts.filter(a=>a.found.length), cands};
   return {ep, sc:alts[0]?.sc||null, found:[], alts:[], cands};
 }
+// what the user typed as an episode: "43", "43. bölüm", "final" -> "43" / "FİNAL"; "" when it is neither
+function epTyped(v){ const t=String(v||"").trim(); if(!t) return ""; const m=t.match(/^(\d{1,3})\s*\.?\s*(b[öo]l[üu]m|blm)?\.?$/i); if(m) return String(+m[1]);
+  const f=window.ScriptParser.finalLabel?window.ScriptParser.finalLabel(t):""; return f||null; }
+// move a saved script to another episode number (marks drawn on it follow)
+async function moveScript(from,to){ const x=Scripts.map[from]; if(!x || from===to) return true; if(Scripts.map[to]) return false;
+  await Scripts.del(from); x.episode=to; x.aliases=(x.aliases||[]).filter(a=>a!==to); await Scripts.put(x);
+  try{ let ch=false; Object.keys(Ink.data).forEach(k=>{ if(k.startsWith(from+"|")){ Ink.data[to+k.slice(from.length)]=Ink.data[k]; delete Ink.data[k]; ch=true; } }); if(ch) Ink.save(); }catch(e){}
+  Object.keys(S.scriptPick||{}).forEach(k=>{ if(S.scriptPick[k]===from) S.scriptPick[k]=to; }); try{ localStorage.setItem("setprog.scriptPick",JSON.stringify(S.scriptPick||{})); }catch(e){}
+  return true; }
 function epName(e){ return /^\d+$/.test(e)?e+". bölüm":String(e).toLocaleLowerCase("tr").replace(/^./,c=>c.toLocaleUpperCase("tr")); }
 function myNames(){ return String(S.character||"").split(",").map(x=>x.trim()).filter(Boolean); }
 // "ORUÇ(V.O)", "ORUÇ-ŞİRİN(SES/EKRAN)" are mine; "ÇOCUK ORUÇ", "GENÇ ŞERİF" are another actor
@@ -1667,8 +1679,15 @@ function showManage(){
     ${ps.map((p,i)=>{ const sc=p.days.reduce((a,d)=>a+(d.scenes?.length||0),0);
       return `<div class="prog"><div class="pi"><div class="pn">📄 ${esc(p.name)}</div><div class="pd">${fmtD(p.days[0].date)}${p.days.length>1?" – "+fmtD(p.days[p.days.length-1].date):""} · ${p.days.length} gün · ${sc} sahnen</div></div><button data-delp="${i}">Sil</button></div>`; }).join("")}
     ${ps.length>1?`<button class="btn danger" id="delAll">Tüm programları sil</button>`:""}
-    ${Scripts.list().length?`<h2 style="margin-top:22px">Senaryolar</h2>`+Scripts.list().map(x=>`<div class="prog"><div class="pi"><div class="pn">📖 ${esc(epName(x.episode))}${(x.aliases||[]).length?" · "+esc(x.aliases.map(epName).join(", ")):""}</div><div class="pd">${esc(x.name)} · ${x.scenes.length} sahne</div></div><button data-dels="${esc(x.episode)}">Sil</button></div>`).join(""):""}`;
+    ${Scripts.list().length?`<h2 style="margin-top:22px">Senaryolar</h2>`+Scripts.list().map(x=>`<div class="prog"><div class="pi"><div class="pn">📖 ${esc(epName(x.episode))}${(x.aliases||[]).length?" · "+esc(x.aliases.map(epName).join(", ")):""}</div><div class="pd">${esc(x.name)} · ${x.scenes.length} sahne</div></div><button data-eds="${esc(x.episode)}" class="edb" aria-label="Bölümü değiştir">Bölümü değiştir</button><button data-dels="${esc(x.episode)}">Sil</button></div>`).join(""):""}`;
   $("#manBody").onclick=async e=>{
+    const ed=e.target.closest("[data-eds]"); if(ed){ const row=ed.closest(".prog"); const from=ed.dataset.eds;
+      row.innerHTML=`<div class="pi"><input type="text" id="epEdit" inputmode="numeric" value="${/^\d+$/.test(from)?esc(from):""}" placeholder="Bölüm numarası" aria-label="Bölüm numarası" maxlength="12" style="width:100%"></div><button data-eps="${esc(from)}" class="edb">Kaydet</button>`;
+      $("#epEdit").focus(); $("#epEdit").onkeydown=ev=>{ if(ev.key==="Enter") row.querySelector("[data-eps]").click(); }; return; }
+    const es=e.target.closest("[data-eps]"); if(es){ const to=epTyped($("#epEdit").value);
+      if(!to){ toast("Bölüm numarası yaz (ör. 43)"); return; }
+      if(!(await moveScript(es.dataset.eps,to))){ toast(epName(to)+" senaryosu zaten yüklü; önce onu sil"); return; }
+      toast("Senaryo "+epName(to)+" olarak kaydedildi"); showManage(); render(); return; }
     const ds=e.target.closest("[data-dels]"); if(ds){
       if(!ds.dataset.sure){ ds.dataset.sure="1"; ds.textContent="Emin misin?"; return; }
       await Scripts.del(ds.dataset.dels); toast("Senaryo silindi"); showManage(); return;
@@ -2137,7 +2156,9 @@ $("#btnParse").onclick=async()=>{
     const imgs=S.files.filter(f=>!(f.type==="application/pdf"||/\.pdf$/i.test(f.name)));
     const localDays=[]; const unreadPdfs=[]; const warns=[];
     const reasons={}; // file name -> reason it could not be read locally
-    const newScripts=[];
+    const newScripts=[]; const needEp=[];
+    const typedEp=epTyped($("#epIn").value);
+    if(typedEp===null){ $("#epIn").focus(); throw new Error("Bölüm alanına yalnızca bölüm numarası (ör. 43) ya da \"final\" yaz."); }
     for(const f of pdfs){
       setStatus(true,`Okunuyor: ${f.name}`);
       let pages;
@@ -2153,9 +2174,10 @@ $("#btnParse").onclick=async()=>{
       const total=res.days.reduce((a,d)=>a+d.totalScenes,0);
       if(!total){
         const sc=window.ScriptParser.parse(pages,{fileName:f.name});
-        if(sc.scenes.length>=3 && sc.episode){
-          sc.name=f.name; newScripts.push(sc); continue;
+        if(sc.scenes.length>=3 && (sc.episode || typedEp)){
+          sc.name=f.name; sc.detected=sc.episode||""; newScripts.push(sc); continue;
         }
+        if(sc.scenes.length>=3){ needEp.push(f.name); continue; } // a script whose episode is written nowhere
         unreadPdfs.push(f);
         const words=pages.reduce((a,pg)=>a+pg.items.length,0);
         reasons[f.name] = !words
@@ -2166,6 +2188,12 @@ $("#btnParse").onclick=async()=>{
       const mine=window.SetParser.filterForCharacter(res,character);
       warns.push(...res.warnings);
       mine.days.forEach(d=>{ if(/^\d{4}-\d{2}-\d{2}$/.test(d.date)) localDays.push(localToDay(d,f.name,S.days[d.date],replace)); });
+    }
+    if(needEp.length){ $("#epIn").focus(); $("#epIn").scrollIntoView({block:"center"});
+      throw new Error(`${needEp.join(", ")} bir senaryo ama kaçıncı bölüm olduğu dosyada yazmıyor. Yukarıdaki "kaçıncı bölüm" alanına numarasını yazıp tekrar "Programı Oku"ya bas.`); }
+    if(typedEp){
+      if(newScripts.length>1){ $("#epIn").focus(); throw new Error("Bölüm numarası yazdığında tek seferde bir senaryo yükle; birden çok senaryoya aynı numara verilemez."); }
+      if(newScripts.length===1){ const sc=newScripts[0]; sc.aliases=(sc.aliases||[]).filter(a=>a!==typedEp); sc.episode=typedEp; }
     }
     // ---- 2) AI fallback for images / unreadable PDFs ----
     let aiDayObjs=[];
@@ -2226,7 +2254,8 @@ $("#btnParse").onclick=async()=>{
     // first program and first script are free in the iPhone app; after that the subscription is needed
     const gate=S.demo ? null : await Sub.gate(all.length>0, newScripts.length>0);
     if(gate){ S.busy=false; renderFiles(); setStatus(false); Sub.show(gate); return; }
-    for(const sc of newScripts) await Scripts.put({episode:sc.episode, aliases:sc.aliases||[], name:sc.name, scenes:sc.scenes, added:new Date().toISOString()});
+    for(const sc of newScripts) await Scripts.put({episode:sc.episode, aliases:sc.aliases||[], name:sc.name, scenes:sc.scenes, added:new Date().toISOString(), manual:!!typedEp});
+    $("#epIn").value="";
     if(!S.demo) Sub.used(all.length>0, newScripts.length>0);
     if(!all.length && newScripts.length && !unreadPdfs.length && !imgs.length){
       S.busy=false; S.files=[]; renderFiles(); closeSheet(); render();
@@ -2296,7 +2325,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.12.27-2";
+const APP_VERSION="2026.12.27-4";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{

@@ -2,7 +2,7 @@
 
     python3 e2e/fixtures/make_episodes.py
 
-Çıktı: karisik.pdf (BLM sütununda "4-5" ve "FİNAL"), senaryo-4.pdf, senaryo-final.pdf
+Çıktı: karisik.pdf (BLM sütununda "4-5" ve "FİNAL"), senaryo-4.pdf, senaryo-final.pdf, senaryo-kapaksiz.pdf
 """
 from pathlib import Path
 from reportlab.lib.pagesizes import letter
@@ -57,6 +57,15 @@ def next_day(path):
     c.showPage(); c.save()
 
 
+def kapaksiz(path):
+    # a script whose title page names no episode, in a file whose name holds no number
+    script(path, "", {
+        "3": ("DIŞ.GÜN.LİMAN", [("a", "Tekneler bağlıdır.")]),
+        "4": ("İÇ.GÜN.KAHVEHANE", [("a", "Rıza çay doldurur."), ("c", "KAPTAN"), ("d", "Kapağı olmayan senaryodan bir replik.")]),
+        "5": ("DIŞ.GÜN.SOKAK", [("a", "Çocuklar koşar.")]),
+    })
+
+
 if __name__ == "__main__":
     next_day(OUT / "ertesi.pdf")
     program(OUT / "karisik.pdf")
@@ -71,4 +80,5 @@ if __name__ == "__main__":
         "7": ("DIŞ.GÜN.DENİZ FENERİ", [("a", "Kaptan merdivenleri çıkar."), ("c", "KAPTAN"), ("d", "Son kez yanıyor.")]),
         "8": ("İÇ.GECE.FENER ODASI", [("a", "Işık söner.")]),
     })
+    kapaksiz(OUT / "senaryo-kapaksiz.pdf")
     print("ok")
