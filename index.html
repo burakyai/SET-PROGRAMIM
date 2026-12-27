@@ -661,6 +661,12 @@ function headerCols(L){
   const cols=[];
   L.items.forEach(i=>{ const n=up(i.s); if(COLKEY[n]) cols.push({name:n,key:COLKEY[n],cx:i.x+i.w/2,x:i.x}); });
   cols.sort((a,b)=>a.cx-b.cx);
+  // some call sheets leave the cast column's header cell empty: it is the wide gap right after MEKAN
+  if(!cols.some(c=>c.key==="oyuncular")){
+    const m=cols.findIndex(c=>c.key==="mekan");
+    if(m>0 && m<cols.length-1){ const step=cols[m].cx-cols[m-1].cx, gap=cols[m+1].cx-cols[m].cx;
+      if(step>0 && gap>step*1.8) cols.splice(m+1,0,{name:"OYUNCULAR",key:"oyuncular",cx:(cols[m].cx+cols[m+1].cx)/2,x:cols[m].cx+step/2,synthetic:true}); }
+  }
   return cols;
 }
 function findHeader(lines){
@@ -736,7 +742,8 @@ function parse(pages, opts){
       if(!cols){ L.kind="skip"; return; }
       // anchor line: has ZAMAN-like item in ZAMAN column, or SAYFA number + SAHNE
       const tagged=L.items.map(i=>({it:i,col:colOf(cols,i)}));
-      const hasZaman=tagged.some(t=>t.col.key==="zaman" && /(İÇ|DIŞ|GÜN|GECE|AKŞAM|SABAH|IÇ|DIS|GUN)/.test(up(t.it.s)));
+      // "GÜN DOĞUMU:", "GÜN BATIMI:", "GECE:" in the sheet's top block are labels, not a scene's time of day
+      const hasZaman=tagged.some(t=>t.col.key==="zaman" && /(İÇ|DIŞ|GÜN|GECE|AKŞAM|SABAH|IÇ|DIS|GUN)/.test(up(t.it.s)) && !/:|DOĞUMU|BATIMI/.test(up(t.it.s)));
       const hasSayfa=tagged.some(t=>t.col.key==="sayfa" && /^\d+([.,]\d+)?$/.test(t.it.s.trim()));
       const hasSahne=tagged.some(t=>t.col.key==="sahne");
       const onlySayfa = tagged.length===1 && tagged[0].col.key==="sayfa";
@@ -782,6 +789,7 @@ function parse(pages, opts){
         costume:text("kostum"), vehicles:text("araclar"), notes:text("notlar"), synopsis:text("ozet"),
         team:A.team||"", order:day.totalScenes+1
       };
+      if(!scene.sceneNo && !scene.cast && !scene.synopsis && !scene.pages) return; // a stray line, not a scene
       day.totalScenes++;
       day.scenes.push(scene);
     });
@@ -1466,7 +1474,7 @@ function render(){
   const ws=iso(S.weekStart);
   $("#weekLbl").textContent = ws===thisMon ? "Bu hafta" : (ws===iso(addDays(mondayOf(new Date()),7)) ? "Gelecek hafta" : (ws===iso(addDays(mondayOf(new Date()),-7)) ? "Geçen hafta" : "Hafta"));
   $("#weekSub").textContent = a.getDate()+(a.getMonth()!==b.getMonth()?" "+TR_MON[a.getMonth()]:"")+" – "+b.getDate()+" "+TR_MON[b.getMonth()];
-  $("#weekLbl").textContent += " · "+b.getFullYear();
+  $("#weekLbl").textContent += " · "+(a.getFullYear()===b.getFullYear()?b.getFullYear():a.getFullYear()+"–"+String(b.getFullYear()).slice(2));
   $("#charChip").textContent = S.character ? "🎭 "+S.character : "Karakter adını gir";
   document.querySelectorAll("#seg button").forEach(b=>b.classList.toggle("on",b.dataset.v===S.view));
 
@@ -2236,7 +2244,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.12.11-1";
+const APP_VERSION="2026.12.27-1";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{
