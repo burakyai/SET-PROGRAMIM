@@ -31,3 +31,26 @@ test("F23-H2 yıl sonuna denk gelen haftada iki yıl birlikte yazar", async () =
     assert.match(await a.page.locator("#weekLbl").innerText(), /Gelecek hafta · 2026–27/);
   } finally { await a.browser.close(); }
 });
+
+test("F23-H3 ikinci sayfa başlıksız ve farklı ölçekte çizilmişse sütunlar o sayfaya göre oturtulur", async () => {
+  const p = app.page;
+  await upload(p, ["olcekli.pdf"]);
+  const day = (await stored(p)).days["2026-11-17"];
+  assert.ok(day, "gün 17 Kasım olarak okundu");
+  assert.deepEqual(day.all.map((x) => x.team + ":" + x.sceneNo), ["1. EKİP:99", "1. EKİP:96", "2. EKİP:46", "2. EKİP:22", "2. EKİP:24", "2. EKİP:100", "2. EKİP:?"]);
+  assert.deepEqual(day.all[3].characters, ["RIZA", "KAPTAN", "MELTEM"], "oyuncular kendi sütunundan okunur");
+  assert.equal(day.all[3].set, "PANSİYON ÖNÜ", "mekân oyuncu sütununa kaymaz");
+  assert.deepEqual(day.scenes.map((x) => x.sceneNo), ["22", "24", "100"], "Kaptan'ın üç sahnesi");
+  assert.equal(day.all[6].set, "MEZARLIK");
+});
+
+test("F23-H4 sütunlar oturtulamasa da satırdaki oyuncu listesinde adım tam geçiyorsa sahne benimdir; özetteki ad sayılmaz", async () => {
+  const p = app.page;
+  await upload(p, ["olcekli-tek.pdf"]);
+  const day = (await stored(p)).days["2026-11-17"];
+  assert.deepEqual(day.all.map((x) => x.sceneNo), ["99", "96", "22"]);
+  assert.deepEqual(day.scenes.map((x) => x.sceneNo), ["22"], "tek satırlık sayfadaki sahne bulunur");
+  assert.deepEqual(day.scenes[0].characters, ["RIZA", "KAPTAN", "MELTEM"]);
+  // 1. ekipteki sahnelerde Kaptan yok; ikinci sayfanın özetinde adı geçmesi tek başına yetmez
+  assert.equal(day.all.filter((x) => x.mine).length, 1);
+});

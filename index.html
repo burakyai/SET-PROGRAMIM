@@ -672,6 +672,22 @@ function headerCols(L){
   }
   return cols;
 }
+// Columns for a page that has no header row: the previous page's columns, stretched and shifted so that its
+// first column and its ZAMAN column sit where this page's rows actually have them.
+function fitCols(cols,lines){
+  const zc=cols.find(c=>c.key==="zaman"), first=cols[0];
+  if(!zc || !first || zc===first) return cols;
+  const zs=[], ls=[];
+  lines.forEach(L=>{ const z=L.items.find(i=>/^(İÇ|DIŞ|IÇ|DIS)\s*[\/ ]/.test(up(i.s)) && !/:/.test(i.s)); if(!z) return;
+    const left=L.items.reduce((a,b)=>b.x<a.x?b:a); if(left===z) return; zs.push(z.x+z.w/2); ls.push(left.x+left.w/2); });
+  if(zs.length<2) return cols;
+  const med=a=>{ a=a.slice().sort((x,y)=>x-y); return a[Math.floor(a.length/2)]; };
+  const zx=med(zs), lx=med(ls), span=zc.cx-first.cx; if(span<=0 || zx<=lx) return cols;
+  const k=(zx-lx)/span, off=lx-k*first.cx;
+  if(k<0.5 || k>2.5) return cols;
+  if(Math.abs(k-1)<0.04 && Math.abs(zx-zc.cx)<4) return cols; // same layout
+  return cols.map(c=>({...c,cx:k*c.cx+off,x:k*c.x+off}));
+}
 function findHeader(lines){
   for(const L of lines){ const cols=headerCols(L); if(cols) return {y:L.y,cols}; }
   return null;
@@ -708,6 +724,7 @@ function parse(pages, opts){
     const lines=groupLines(pg.items,tol);
     const hdr=findHeader(lines);
     if(hdr) cols=hdr.cols;
+    else if(cols) cols=fitCols(cols,lines); // a page without a header row may be drawn at another size
     let castCols=null;
     // classify lines
     const anchors=[]; // {y, items}
@@ -787,11 +804,16 @@ function parse(pages, opts){
       curLabel=lblSave;
       if(A.date && A.date!=="unknown") day.date=A.date;
       const scene={
-        sceneNo:text("sahne").replace(/\s*-+\s*/g,"-").replace(/^-|-$/g,""), blm:text("blm"), storyDay:text("gun"), pages:text("sayfa"),
+        sceneNo:(v=>/^(İÇ|DIŞ|IÇ|DIS)(\/|\s|$)/.test(up(v))?"":v)(text("sahne").replace(/\s*-+\s*/g,"-").replace(/^-|-$/g,"")), blm:text("blm"), storyDay:text("gun"), pages:text("sayfa"),
         timeOfDay:text("zaman"), set:text("mekan"), cast:text("oyuncular"), extras:text("yardimci"),
         costume:text("kostum"), vehicles:text("araclar"), notes:text("notlar"), synopsis:text("ozet"),
         team:A.team||"", order:day.totalScenes+1
       };
+      // Safety net for a cast list that ended up under another column: a cell made only of short upper-case
+      // names joined by dashes (never the synopsis or the notes) is remembered as a possible cast.
+      ["mekan","yardimci","kostum","araclar","yapim"].forEach(k=>{ const v=text(k); if(!v || /[a-zçğıöşü]/.test(v)) return;
+        const parts=splitCast(v); const ok=parts.length>=(scene.cast?2:1) && (parts.length>1 ? /-/.test(v) : true) && parts.every(x=>x.split(/\s+/).length<=3 && !/^\d/.test(x));
+        if(ok && (parts.length>1 || !scene.cast)) (scene.castAlso=scene.castAlso||[]).push(v); });
       if(!scene.sceneNo && !scene.cast && !scene.synopsis && !scene.pages) return; // a stray line, not a scene
       day.totalScenes++;
       day.scenes.push(scene);
@@ -813,6 +835,9 @@ function castMatches(castText, names){
     return re.test(C);
   });
 }
+// the character stands as a whole name in a list found outside the cast column
+function alsoMatch(s, names){ const N=names.map(norm).filter(Boolean);
+  return (s.castAlso||[]).find(v=>{ const ps=splitCast(v).map(norm); return ps.length>1 ? ps.some(x=>N.includes(x)) : (!s.cast && N.includes(ps[0])); }) || ""; }
 function filterForCharacter(result, charInput){
   const names=String(charInput||"").split(",").map(x=>x.trim()).filter(Boolean);
   return {
@@ -821,8 +846,10 @@ function filterForCharacter(result, charInput){
       const mine=(d.castCalls||[]).find(c=>castMatches(c.character,names)||castMatches(c.actor,names));
       return {
       date:d.date, dayLabel:d.dayLabel, callTime:(mine&&mine.time)||d.callTime, setTime:d.callTime, totalScenes:d.totalScenes,
-      actorName:mine?mine.actor:"", castCalls:d.castCalls||[], allScenes:d.scenes.map(s=>Object.assign({},s,{characters:splitCast(s.cast), mine:castMatches(s.cast,names)})),
-      scenes:d.scenes.filter(s=>castMatches(s.cast,names)).map(s=>{
+      actorName:mine?mine.actor:"", castCalls:d.castCalls||[], allScenes:d.scenes.map(s=>{ const hit=castMatches(s.cast,names), alt=hit?"":alsoMatch(s,names); return Object.assign({},s,{characters:splitCast(alt||s.cast), mine:hit||!!alt}); }),
+      scenes:d.scenes.filter(s=>castMatches(s.cast,names)||alsoMatch(s,names)).map(s=>{
+        const alt=castMatches(s.cast,names)?"":alsoMatch(s,names);
+        if(alt) return Object.assign({},s,{characters:splitCast(alt), uncertain:false, castFromOtherColumn:true});
         const raw=String(s.cast||"").split(/\s*-\s*|\s*,\s*|\s*\/\s*/).map(x=>x.trim()).filter(Boolean);
         const unc=raw.some(tok=>/\?/.test(tok) && castMatches(tok.replace(/\?/g,""),names));
         return Object.assign({},s,{characters:splitCast(s.cast), uncertain:unc});
@@ -2273,7 +2300,7 @@ $("#btnParse").onclick=async()=>{
 })();
 
 /* ---------- auto update (GitHub Pages) ---------- */
-const APP_VERSION="2026.12.27-3";
+const APP_VERSION="2026.12.30-1";
 async function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)) return;
   try{
