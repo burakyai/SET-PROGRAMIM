@@ -62,3 +62,42 @@ def build(path):
 if __name__ == "__main__":
     build(OUT / "basliksiz.pdf")
     print("basliksiz.pdf")
+
+
+def build_scaled(path, single=False):
+    """İkinci sayfası yatay ve daha geniş çizilmiş, tablo başlığı olmayan program (sütunlar kaymış gelir)."""
+    from make_fixtures import header, day_title
+    c = canvas.Canvas(str(path), pagesize=(W, H))
+    day_title(c, 564, "17 KASIM SALI")
+    team(c, 549, "1.EKİP")
+    header(c, 538)
+    y = 520
+    for r in [("7", "2", "99", "2,5", "DIŞ/GÜN", "KONAK BAHÇE", "NECİP-SALİH-HATİCE", "Necip izin vermez."),
+              ("7", "2", "96", "0,25", "İÇ/GÜN", "KONAK ODA", "HATİCE-MELTEM", "Hatice durumu anlar.")]:
+        row(c, y, *r)
+        y -= 22
+    total(c, y, "2,75")
+    c.showPage()
+    # ---- page 2: wider page, every x stretched and shifted, no header row ----
+    c.setPageSize((W * 1.45, H))
+    c.translate(-28, 0)
+    c.scale(1.45, 1)
+    team(c, 549, "2.EKİP")
+    y = 528
+    rows = [("7", "1", "22", "0,25", "DIŞ/GÜN", "PANSİYON ÖNÜ", "RIZA-KAPTAN-MELTEM", "Kaptan'ın geldiğini söylerler.")] if single else None
+    for r in rows or [("7", "1", "46", "1,25", "DIŞ/GÜN", "SAĞLIK OCAĞI YOL", "MELTEM-SALİH", "Peş peşe gelirler."),
+              ("7", "1", "22", "0,25", "DIŞ/GÜN", "PANSİYON ÖNÜ", "RIZA-KAPTAN-MELTEM", "Tekneyle yanaşırlar."),
+              ("7", "1", "24", "0,5", "DIŞ/GÜN", "PANSİYON ÖNÜ", "RIZA-KAPTAN-MELTEM", "Kaptan haberi öğrenir."),
+              ("7", "2", "100", "1,5", "DIŞ/GÜN", "TESİSLER", "KAPTAN-NECİP", "Kaptan tekneyi bağlar."),
+              ("7", "2", "DIŞ/GECE", "0,25", "DIŞ/GECE", "MEZARLIK", "MELTEM", "Meltem dua okur.")]:
+        row(c, y, *r)
+        y -= 22
+    total(c, y, "3,75")
+    c.showPage()
+    c.save()
+
+
+if __name__ == "__main__":
+    build_scaled(OUT / "olcekli.pdf")
+    build_scaled(OUT / "olcekli-tek.pdf", single=True)
+    print("olcekli.pdf olcekli-tek.pdf")
